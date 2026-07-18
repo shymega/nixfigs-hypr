@@ -1,257 +1,340 @@
 {
   pkgs,
+  config,
   lib,
   inputs,
   ...
-}: let
-  lock_cmd = pkgs.writeShellScriptBin "lock-cmd" ''
-    #!/usr/bin/env bash
-    loginctl lock-session
-  '';
+} @ args: let
+  cfg = config.nixfigs.hypr.hyprland;
+
+  hasosConfig = builtins.hasAttr "osConfig" args;
+  hostIs = name: hasosConfig && args.osConfig.networking.hostName == name;
+
+  isMjolnir = hostIs "MJOLNIR-LINUX";
+  isMorpheus = hostIs "MORPHEUS-LINUX";
+  isDeusEx = hostIs "DEUSEX-LINUX";
+  isWork = hostIs "ct-lt-2506-nixos";
 in {
-  imports = [inputs.hyprland.homeManagerModules.default];
+  imports = with inputs; [
+    hyprland.homeManagerModules.default
+  ];
 
-  wayland.windowManager.hyprland = let
-    inherit (inputs.hyprland.packages.${pkgs.stdenv.hostPlatform.system}) hyprland;
-    portalPackage = inputs.hyprland.packages.${pkgs.stdenv.hostPlatform.system}.xdg-desktop-portal-hyprland;
-  in {
-    enable = true;
-    package = null;
-    portalPackage = null;
-    systemd.enable = true;
-    xwayland.enable = true;
-    plugins = with inputs; [
-      hy3.packages.${pkgs.stdenv.hostPlatform.system}.hy3
-      split-monitor-workspaces.packages.${pkgs.stdenv.hostPlatform.system}.split-monitor-workspaces
-    ];
-    extraConfig = ''
-       	plugin {
-      	split-monitor-workspaces {
-      	    count = 10
-           	keep_focused = 0
-         		enable_notifications = 1
-         		enable_persistent_workspaces = 0
-       		}
-      }
-    '';
-    settings = {
-      bind = [
-        "SUPER, Return, exec, alacritty"
+  config = lib.mkIf cfg.enable {
+    wayland.windowManager.hyprland = let
+      snappy-switcher = let
+        inherit (inputs.snappy-switcher.packages.${pkgs.stdenv.hostPlatform.system}) default;
+      in
+        lib.getExe default;
 
-        "$mainMod, Q, killactive,"
-        "$mainMod, M, exit,"
-        "$mainMod, V, togglefloating,"
-        "$mainMod, P, exec, wm-menu"
+      hyprshot = lib.getExe pkgs.hyprshot;
+      brightnessctl = lib.getExe pkgs.brightnessctl;
+      swaync-client = "${pkgs.swaynotificationcenter}/bin/swaync-client";
 
-        # Move focus with mainMod + arrow keys
-        "$mainMod, left, hy3:movefocus, l"
-        "$mainMod, right, hy3:movefocus, r"
-        "$mainMod, up, hy3:movefocus, u"
-        "$mainMod, down, hy3:movefocus, d"
-
-        # Switch workspaces with mainMod + [0-9]
-        "$mainMod, 1, split-workspace, 1"
-        "$mainMod, 2, split-workspace, 2"
-        "$mainMod, 3, split-workspace, 3"
-        "$mainMod, 4, split-workspace, 4"
-        "$mainMod, 5, split-workspace, 5"
-        "$mainMod, 6, split-workspace, 6"
-        "$mainMod, 7, split-workspace, 7"
-        "$mainMod, 8, split-workspace, 8"
-        "$mainMod, 9, split-workspace, 9"
-        "$mainMod, 0, split-workspace, 10"
-
-        # Move active window to a workspace with mainMod + SHIFT + [0-9]
-        "$mainMod SHIFT, 1, split-movetoworkspace, 1"
-        "$mainMod SHIFT, 2, split-movetoworkspace, 2"
-        "$mainMod SHIFT, 3, split-movetoworkspace, 3"
-        "$mainMod SHIFT, 4, split-movetoworkspace, 4"
-        "$mainMod SHIFT, 5, split-movetoworkspace, 5"
-        "$mainMod SHIFT, 6, split-movetoworkspace, 6"
-        "$mainMod SHIFT, 7, split-movetoworkspace, 7"
-        "$mainMod SHIFT, 8, split-movetoworkspace, 8"
-        "$mainMod SHIFT, 9, split-movetoworkspace, 9"
-        "$mainMod SHIFT, 0, split-movetoworkspace, 10"
-
-        # Move workspace to monitor
-        "$mainMod ALT, left, split-changemonitor, prev"
-        "$mainMod ALT, right, split-changemonitor, next"
-
-        # full screen
-        "SUPER, F, fullscreen"
-
-        # Hyprshot
-        # Screenshot a window
-        "$mainMod, PRINT, exec, ${pkgs.hyprshot}/bin/hyprshot -m window"
-        # Screenshot a monitor
-        "PRINT, exec, ${pkgs.hyprshot}/bin/hyprshot -m output"
-        # Screenshot a region
-        "$shiftMod, PRINT, exec, ${pkgs.hyprshot}/bin/hyprshot -m region"
-
-        # random bindings
-        ", XF86AudioMute, exec, ${pkgs.wireplumber}/bin/wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
-        ", XF86AudioLowerVolume, exec, ${pkgs.wireplumber}/bin/wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"
-        ", XF86AudioRaiseVolume, exec, ${pkgs.wireplumber}/bin/wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+"
-        ", XF86MonBrightnessDown, exec, brightnessctl set 5%-"
-        ", XF86MonBrightnessUp, exec, brightnessctl set 5%+"
-
-        "$mainMod, SPACE, exec, ${pkgs.cliphist}/bin/cliphist list"
-        "ALT, Tab, exec, snappy-switcher next"
-        "ALT SHIFT, Tab, exec, snappy-switcher prev"
-        "$mainMod, L, exec, ${lib.getExe lock_cmd}"
-      ];
-
-      "$mainMod" = "SUPER";
-
-      binds = {
-        drag_threshold = 10;
+      lua = lib.generators.mkLuaInline;
+      dsp = {
+        exec = cmd: lua ''hl.dsp.exec_cmd("${cmd}")'';
+        close = lua "hl.dsp.window.close()";
+        exit = lua "hl.dsp.exit()";
+        float = lua ''hl.dsp.window.float({ action = "toggle" })'';
+        fullscreen = lua "hl.dsp.window.fullscreen()";
+        pseudo = lua "hl.dsp.window.pseudo()";
+        layout = msg: lua ''hl.dsp.layout("${msg}")'';
+        focus = dir: lua ''hl.dsp.focus({ direction = "${dir}" })'';
+        swap = dir: lua ''hl.dsp.window.swap({ direction = "${dir}" })'';
+        toggleSpecial = name: lua ''hl.dsp.workspace.toggle_special("${name}")'';
+        moveToSpecial = name: lua ''hl.dsp.window.move({ workspace = "special:${name}" })'';
+        focusWorkspace = ws: lua ''hl.dsp.focus({ workspace = "${toString ws}" })'';
+        moveToWorkspace = ws: lua ''hl.dsp.window.move({ workspace = "${toString ws}" })'';
+        drag = lua "hl.dsp.window.drag()";
+        resize = lua "hl.dsp.window.resize()";
+        sendshortcut = mod: key: lua ''hl.dsp.send_shortcut({ mods = "${mod}", key = "${key}" })'';
+        env = k: v: lua ''hl.env("${k}", "${v}")'';
       };
 
-      bindm = [
-        "$mainMod,mouse:272,movewindow"
-        "$mainMod,mouse:273,resizewindow"
-      ];
-
-      monitor = ["WAYLAND-1,disabled"];
-
-      input = {
-        follow_mouse = 1;
-        touchpad = {
-          natural_scroll = false;
-        };
-        touchdevice = {
-          enabled = true;
-        };
-        sensitivity = 0.5;
-      };
-
-      general = {
-        gaps_in = 2;
-        gaps_out = 2;
-        border_size = 2;
-        layout = "hy3";
-      };
-
-      ecosystem = {
-        no_update_news = true;
-        no_donation_nag = true;
-      };
-
-      decoration = {
-        rounding = 7;
-        rounding_power = 4;
-        active_opacity = 1;
-        inactive_opacity = 0.7;
-        dim_inactive = true;
-
-        blur = {
-          enabled = true;
-          size = 8;
-          passes = 3;
-          noise = 0.01;
-          contrast = 0.9;
-          brightness = 0.8;
-          popups = true;
-        };
-      };
-
-      animations = {
-        enabled = true;
-
-        bezier = [
-          "wind,0.05,0.9,0.1,1.05" # Wind-like curve
-          "winIn,0.1,1.1,0.1,1.1" # Smooth in
-          "winOut,0.3,-0.3,0,1" # Smooth out with a bounce
-          "liner,1,1,1,1" # Linear curve
-          "overshot,0.05,0.9,0.1,1.05" # Overshooting effect
-          "smoothOut,0.5,0,0.99,0.99" # Smooth out curve
-          "smoothIn,0.5,-0.5,0.68,1.5" # Smooth in curve
+      bind = keys: dispatcher: {
+        _args = [
+          keys
+          dispatcher
         ];
-        animation = [
-          "windows,1,6,wind,slide" # Window animations using wind curve
-          "windowsIn,1,5,winIn,slide" # Windows slide in with winIn curve
-          "windowsOut,1,3,smoothOut,slide" # Windows slide out with smoothOut curve
-          "windowsMove,1,5,wind,slide" # Window movement with wind curve
-          "border,1,1,liner" # Border animation using linear curve
-          "borderangle,1,180,liner,loop" # Rotating border animations
-          "fade,1,3,smoothOut" # Fade animation with smoothOut curve
-          "workspaces,1,5,overshot" # Workspace animation with overshooting curve
-          "workspacesIn,1,5,winIn,slide" # Slide in
-          "workspacesOut,1,5,winOut,slide" # Slide out
+      };
+      bindOpts = keys: dispatcher: opts: {
+        _args = [
+          keys
+          dispatcher
+          opts
         ];
       };
 
-      gestures = {};
+      # Drives both `general.layout` and the layout-specific binds below.
+      layout = "master";
 
-      misc = {
-        allow_session_lock_restore = true;
-        anr_missed_pings = 10;
-        disable_autoreload = true;
-        disable_hyprland_logo = true;
-        disable_splash_rendering = true;
-        focus_on_activate = false;
-        key_press_enables_dpms = true;
-        lockdead_screen_delay = 5000;
-        mouse_move_enables_dpms = false;
-      };
+      layoutBinds =
+        if layout == "master"
+        then [
+          (bind "SUPER + J" (dsp.layout "swapwithmaster"))
+          (bind "SUPER + M" (dsp.layout "focusmaster"))
+          (bind "SUPER + I" (dsp.layout "addmaster"))
+          (bind "SUPER + D" (dsp.layout "removemaster"))
+          (bind "SUPER + O" (dsp.layout "orientationnext"))
+        ]
+        else [
+          (bind "SUPER + J" (dsp.layout "togglesplit"))
+          (bind "SUPER + SHIFT + P" dsp.pseudo)
+        ];
 
-      layerrule = [
-        "blur on, ignore_alpha 0, match:namespace notifications"
-        "no_anim on, match:namespace selection"
-      ];
+      workspaceBinds = lib.concatMap (
+        i: let
+          key = toString (lib.mod i 10);
+        in [
+          (bind "SUPER + ${key}" (dsp.focusWorkspace i))
+          (bind "SUPER + SHIFT + ${key}" (dsp.moveToWorkspace i))
+        ]
+      ) (lib.range 1 10);
+    in {
+      enable = true;
+      package = null;
+      portalPackage = null;
+      systemd.enable = true;
+      xwayland.enable = true;
+      configType = "lua";
+      # plugins = let
+      #  inherit (pkgs.stdenv.hostPlatform) system;
+      # in with inputs; [
+      #  split-monitor-workspaces.packages.${system}.split-monitor-workspaces
+      # ];
+      settings = {
+        bind = let
+          lock_cmd = lib.getExe (pkgs.writeShellScriptBin "lock-cmd" ''
+            #!/usr/bin/env bash
+            loginctl lock-session
+          '');
+        in
+          [
+            (bind "SUPER + RETURN" (dsp.exec "alacritty"))
+            (bind "SUPER + P" (dsp.exec "wm-menu"))
+            (bind "SUPER + L" (dsp.exec "${lock_cmd}"))
 
-      env = [
-        "GDK_BACKEND,wayland"
-        "GDK_SCALE,1"
-        "MOZ_ENABLE_WAYLAND,1"
-        "QT_AUTO_SCREEN_SCALE_FACTOR,1"
-        "QT_QPA_PLATFORM,wayland;xcb"
-        "QT_ENABLE_HIGHDPI_SCALING,1"
-        "QT_WAYLAND_DISABLE_WINDOWDECORATION,1"
-        "SDL_VIDEODRIVER,wayland"
-        "XDG_SESSION_TYPE,wayland"
-        "XCURSOR_SIZE,24"
-        "HYPRCURSOR_SIZE,24"
-        "_JAVA_AWT_WM_NONREPARENTING,1"
-      ];
+            # Window management
+            (bind "SUPER + Q" dsp.close)
+            (bind "SUPER + SHIFT + Q" dsp.exit)
+            (bind "SUPER + CTRL + Q" (dsp.exec "hyprlock"))
+            (bind "SUPER + V" dsp.float)
+            (bind "SUPER + F" dsp.fullscreen)
 
-      cursor = {
-        no_hardware_cursors = 1;
-      };
+            # Focus
+            (bind "SUPER + left" (dsp.focus "left"))
+            (bind "SUPER + right" (dsp.focus "right"))
+            (bind "SUPER + up" (dsp.focus "up"))
+            (bind "SUPER + down" (dsp.focus "down"))
 
-      windowrule = [
-        "tag +games, match:class ^(gamescope)$"
-        "tag +games, match:class ^(steam_app_d+)$"
-        "no_blur on, fullscreen on, match:tag games*"
-        "match:class mpv, content none"
-      ];
+            # Swap windows
+            (bind "SUPER + SHIFT + left" (dsp.swap "left"))
+            (bind "SUPER + SHIFT + right" (dsp.swap "right"))
+            (bind "SUPER + SHIFT + up" (dsp.swap "up"))
+            (bind "SUPER + SHIFT + down" (dsp.swap "down"))
 
-      exec-once = [
-        "${pkgs.bat}/bin/bat cache --build"
-        "${pkgs.dbus}/bin/dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP"
-        "${pkgs.hyprpolkitagent}libexec/hyprpolkitagent"
-        "${pkgs.kanshi}/bin/kanshi"
-        "${pkgs.sunsetr}/bin/sunsetr"
-        "${pkgs.systemd}/bin/systemctl --user import-environment --all"
-        "${pkgs.waybar}/bin/waybar"
-        "${pkgs.wl-clip-persist}/bin/wl-clip-persist --clipboard regular"
-        "${pkgs.xrdb}/bin/xrdb -merge $HOME/.Xresources"
-        "${portalPackage}/libexec/xdg-desktop-portal-hyprland"
-        "snappy-switcher --daemon"
-        "${pkgs.writeShellScriptBin "autostart" ''
-          systemctl --user --no-block restart autostart.service
-        ''}/bin/autostart"
-      ];
+            # Screenshots
+            (bind "Print" (dsp.exec "${hyprshot} -m region --clipboard-only"))
+            (bind "SHIFT + Print" (dsp.exec "${hyprshot} -m window --clipboard-only"))
+            (bind "CTRL + Print" (dsp.exec "${hyprshot} -m output --clipboard-only"))
+            (bind "SUPER + SHIFT + S" (dsp.exec "${hyprshot} -m region"))
 
-      debug.disable_scale_checks = true;
+            # Clipboard history / notifications
+            (bind "SUPER + C" (dsp.exec "alacritty --class clipse -e ${pkgs.clipse}/bin/clipse"))
+            (bind "SUPER + N" (dsp.exec "${swaync-client} -t -sw"))
+            (bind "SUPER + SHIFT + N" (dsp.exec "${swaync-client} -d -sw"))
 
-      xwayland = {
-        force_zero_scaling = false;
-        enabled = true;
-        use_nearest_neighbor = false;
+            (bind "XF86AudioPlay" (dsp.exec "${pkgs.playerctl}/bin/playerctl -a play-pause"))
+
+            (bind "ALT + TAB" (dsp.exec "${snappy-switcher} next"))
+
+            (bind "ALT + SHIFT + Tab" (dsp.exec "${snappy-switcher} prev"))
+
+            # Volume keys
+            (bindOpts "XF86AudioRaiseVolume" (dsp.exec "wpctl set-volume @ 5%+") {
+              locked = true;
+              repeating = true;
+            })
+            (bindOpts "XF86AudioLowerVolume" (dsp.exec "wpctl set-volume @ 5%-") {
+              locked = true;
+              repeating = true;
+            })
+            (bindOpts "XF86AudioMute" (dsp.exec "wpctl set-mute @ toggle") {locked = true;})
+            (bindOpts "XF86AudioMicMute" (dsp.exec "wpctl set-mute u/DEFAULT_AUDIO_SOURCE@ toggle") {locked = true;})
+
+            # Backlight keys
+            (bindOpts "XF86MonBrightnessUp" (dsp.exec "${brightnessctl} -e4 -n2 set 5%+") {
+              locked = true;
+              repeating = true;
+            })
+            (bindOpts "XF86MonBrightnessDown" (dsp.exec "${brightnessctl} -e4 -n2 set 5%-") {
+              locked = true;
+              repeating = true;
+            })
+
+            # Mouse move/resize
+            (bindOpts "SUPER + mouse:272" dsp.drag {mouse = true;})
+            (bindOpts "SUPER + mouse:273" dsp.resize {mouse = true;})
+
+            (bindOpts "switch:on:Lid Switch" (lua ''hl.dsp.dpms({ action = "off" })'') {locked = true;})
+            (bindOpts "switch:off:Lid Switch" (lua ''hl.dsp.dpms({ action = "on" })'') {locked = true;})
+          ]
+          ++ layoutBinds
+          ++ workspaceBinds;
+
+        monitor = [
+          {
+            output = "WAYLAND-1";
+            disabled = true;
+          }
+        ];
+
+        config = {
+          binds.drag_threshold = 10;
+          general = {
+            gaps_in = 2;
+            gaps_out = 2;
+            border_size = 2;
+            inherit layout;
+          };
+          decoration = {
+            rounding = 7;
+            rounding_power = 4;
+            active_opacity = 1;
+            blur = {
+              enabled = true;
+              size = 8;
+              passes = 3;
+              noise = 0.01;
+              contrast = 0.9;
+              brightness = 0.8;
+              popups = true;
+            };
+            shadow.enabled = true;
+          };
+          input = {
+            follow_mouse = 1;
+            touchpad.natural_scroll = false;
+            touchdevice.enabled = false;
+            sensitivity = 0.5;
+            kb_layout = "us";
+          };
+          ecosystem = {
+            no_update_news = true;
+            no_donation_nag = true;
+          };
+          animations.enabled = true;
+          misc = {
+            allow_session_lock_restore = true;
+            anr_missed_pings = 10;
+            disable_autoreload = false;
+            disable_hyprland_guiutils_check = true;
+            disable_hyprland_logo = true;
+            disable_splash_rendering = true;
+            focus_on_activate = false;
+            key_press_enables_dpms = true;
+            lockdead_screen_delay = 5000;
+            mouse_move_enables_dpms = false;
+          };
+          cursor = {
+            no_hardware_cursors = true;
+          };
+          debug = {
+            disable_scale_checks = true;
+          };
+          xwayland = {
+            force_zero_scaling = true;
+            enabled = true;
+            use_nearest_neighbor = false;
+          };
+        };
+
+        layer_rule = [
+          {
+            name = "blur-notifications";
+            ignore_alpha = 0;
+            blur = true;
+            match.namespace = "notifications";
+          }
+        ];
+
+        env = let
+          toEnv = e: let
+            p = lib.splitString "," e;
+          in {
+            _args = [(lib.head p) (lib.concatStringsSep "," (lib.tail p))];
+          };
+        in
+          map toEnv
+          ([
+              "GDK_BACKEND,wayland"
+              "GDK_SCALE,${
+                if (isMorpheus || isDeusEx || isWork)
+                then "1"
+                else "2"
+              }"
+              "MOZ_ENABLE_WAYLAND,1"
+              "QT_AUTO_SCREEN_SCALE_FACTOR,1"
+              "QT_QPA_PLATFORM,wayland;xcb"
+              "QT_ENABLE_HIGHDPI_SCALING,1"
+              "QT_WAYLAND_DISABLE_WINDOWDECORATION,1"
+              "SDL_VIDEODRIVER,wayland"
+              "XDG_SESSION_TYPE,wayland"
+              "XCURSOR_SIZE,24"
+              "HYPRCURSOR_SIZE,24"
+              "_JAVA_AWT_WM_NONREPARENTING,1"
+            ]
+            ++ lib.optionals (isMjolnir || isWork) [
+              "GBM_BACKEND,nvidia-drm"
+              "LIBVA_DRIVER_NAME,iHD"
+              "NVD_BACKEND,direct"
+              "PROTON_ENABLE_NGX_UPDATER,1"
+              "__GLX_VENDOR_LIBRARY_NAME,nvidia"
+              "__GL_MaxFramesAllowed,1"
+              "__GL_VRR_ALLOWED,0"
+              "__VK_LAYER_NV_optimus,NVIDIA_only"
+            ]);
+
+        window_rule = [
+          {
+            name = "fix-mpv-flickerng";
+            match.class = "mpv";
+            content = "none";
+          }
+          {
+            name = "float-clipse";
+            match.class = "clipse";
+            float = true;
+            size = "622 652";
+          }
+        ];
+
+        on = {
+          _args = let
+            exec-once = pkgs.writeShellScriptBin "autostart" ''
+              ${pkgs.bat}/bin/bat cache --build &
+              ${pkgs.clipse}/bin/clipse -listen &
+              ${pkgs.wl-clip-persist}/bin/wl-clip-persist --clipboard regular &
+              ${pkgs.xrdb}/bin/xrdb -merge $HOME/.Xresources &
+              ${pkgs.sunsetr}/bin/sunsetr &
+              ${snappy-switcher} --daemon &
+              ${pkgs.iio-hyprland}/bin/iio-hyprland &
+
+              wait $(jobs -p)
+            '';
+          in [
+            "hyprland.start"
+            (lua ''
+              function()
+                hl.exec_cmd("${lib.getExe exec-once}")
+              end'')
+          ];
+        };
       };
     };
-  };
 
-  services.swaync.enable = true;
+    programs.hyprshot.enable = true;
+    services.hyprpolkitagent.enable = true;
+    services.avizo.enable = true;
+  };
 }
