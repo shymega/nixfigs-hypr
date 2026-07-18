@@ -1,9 +1,25 @@
 {
   pkgs,
+  config,
   lib,
   inputs,
   ...
-}: {
-  imports = [inputs.hyprland.homeManagerModules.default];
-  services.hyprpaper.enable = true;
+}: let
+  cfg = config.nixfigs.hypr.hyprpaper;
+in {
+  config = lib.mkIf cfg.enable {
+    services.hyprpaper = {
+      enable = true;
+      package = pkgs.hyprpaper;
+      settings = {
+        splash = false;
+        wallpaper = [
+          {
+            monitor = "";
+            path = "${inputs.nixfigs-wallpapers}/wallpapers/";
+          }
+        ];
+      };
+    };
+  };
 }
