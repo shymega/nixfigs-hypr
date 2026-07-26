@@ -29,5 +29,10 @@
     waybar.enable = lib.mkEnableOption "Waybar";
     swaync.enable = lib.mkEnableOption "SwayNotificationCenter";
     wpaperd.enable = lib.mkEnableOption "wpaperd";
+
+    # Windows 2000 (Luna) desktop theme, provided by the hypr-dotw2k flake
+    # input. Overrides Hyprland decoration, waybar, swaync, GTK/Qt/icons/
+    # cursor/font, and rofi.
+    win2k.enable = lib.mkEnableOption "the Windows 2000 (Luna) theme (via hypr-dotw2k)";
   };
 }
