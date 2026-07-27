@@ -13,7 +13,7 @@
 
     # Hyprland dependencies.
     hyprnix = {
-      url = "github:hyprwm/hyprnix";
+      url = "github:shymega/hyprnix?ref=shymega/manual-bump";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.systems.follows = "systems";
     };
