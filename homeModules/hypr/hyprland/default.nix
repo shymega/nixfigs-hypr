@@ -12,7 +12,7 @@
 
   isMjolnir = hostIs "MJOLNIR-LINUX";
   isMorpheus = hostIs "MORPHEUS-LINUX";
-  isDeusEx = hostIs "DEUSEX-LINUX";
+  isHeimdall = hostIs "HEIMDALL-LINUX";
   isWork = hostIs "ct-lt-2506-nixos";
 in {
   imports = with inputs; [
