@@ -11,7 +11,7 @@
   hostIs = name: hasosConfig && args.osConfig.networking.hostName == name;
 
   isMjolnir = hostIs "MJOLNIR-LINUX";
-  isMorpheus = hostIs "MORPHEUS-LINUX";
+  isFreyr = hostIs "FREYR-LINUX";
   isHeimdall = hostIs "HEIMDALL-LINUX";
   isWork = hostIs "ct-lt-2506-nixos";
 in {
@@ -269,7 +269,7 @@ in {
           ([
               "GDK_BACKEND,wayland"
               "GDK_SCALE,${
-                if (isMorpheus || isDeusEx || isWork)
+                if (isFreyr || isHeimdall || isWork)
                 then "1"
                 else "2"
               }"
