@@ -26,6 +26,11 @@
       url = "github:Duckonaut/split-monitor-workspaces?ref=v0.55.4";
       inputs.hyprland.follows = "hyprland";
     };
+    hy3 = {
+      url = "github:outfoxxed/hy3?ref=hl0.55.0";
+      # hy3 tracks Hyprland's main branch; follow to keep the plugin build in sync.
+      inputs.hyprland.follows = "hyprland";
+    };
     snappy-switcher = {
       url = "github:OpalAayan/snappy-switcher?rev=0957cd612fadf80fa95034515cb6fa2c163e497e";
       inputs.nixpkgs.follows = "nixpkgs";
