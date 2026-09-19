@@ -2,15 +2,21 @@
   pkgs,
   config,
   lib,
+  inputs,
   ...
 } @ args: let
   cfg = config.nixfigs.hypr.hypridle;
 
   hasosConfig = builtins.hasAttr "osConfig" args;
 
-  lockScripts = import ../session-lock.nix {inherit pkgs;};
+  lockScripts = import ../session-lock.nix {
+    inherit pkgs;
+    hyprlockPackage = inputs.hyprlock.packages.${pkgs.stdenv.hostPlatform.system}.hyprlock;
+  };
   lockPrep = lib.getExe lockScripts.lockPrep;
   unlockResume = lib.getExe lockScripts.unlockResume;
+  wasScheduledWake = lib.getExe lockScripts.wasScheduledWake;
+  hyprlockLaunch = lib.getExe lockScripts.hyprlockLaunch;
 in {
   config = lib.mkIf cfg.enable {
     services.hypridle = {
@@ -45,11 +51,25 @@ in {
           # Let media players (Firefox, mpv, Steam) hold off the idle timers.
           ignore_dbus_inhibit = false;
           ignore_systemd_inhibit = false;
-          lock_cmd = "pidof hyprlock || hyprlock";
-          on_lock_cmd = "${lockPrep} && swaync-client -dn && hyprctl dispatch '${mkDpms "off"}'";
-          on_unlock_cmd = "${unlockResume} && swaync-client -df && hyprctl dispatch '${mkDpms "on"}'";
+          lock_cmd = hyprlockLaunch;
+          # `|| true` after swaync-client: swaync isn't guaranteed to be up
+          # (or installed) on every session, and a failed DND toggle shouldn't
+          # abort the rest of the lock/unlock chain.
+          on_lock_cmd = "${lockPrep} && (swaync-client -dn || true) && hyprctl dispatch '${mkDpms "off"}'";
+          on_unlock_cmd = "${unlockResume} && (swaync-client -df || true) && hyprctl dispatch '${mkDpms "on"}'";
           before_sleep_cmd = "loginctl lock-session";
-          after_sleep_cmd = "hyprctl dispatch '${mkDpms "on"}'";
+          # hypridle's idle listener timers aren't suspend-aware and don't
+          # reset across a sleep cycle (see hyprwm/hypridle #73, #178), so a
+          # listener that already fired pre-suspend (e.g. the 90s lock-screen
+          # re-blank below) never re-arms after resume. Restarting the
+          # service gives every listener a clean slate; backgrounding it
+          # avoids killing the shell mid-restart since systemctl hands the
+          # request straight to systemd.
+          # Skip forcing the display back on when the machine was woken by an
+          # unattended RTC timer (see `wasScheduledWake`) -- nobody is there to
+          # look at it, so turning it on just leaves it lit until the next
+          # idle cycle catches up.
+          after_sleep_cmd = "${wasScheduledWake} || hyprctl dispatch '${mkDpms "on"}'; (systemctl --user restart hypridle.service &disown)";
         };
         listener = [
           {
