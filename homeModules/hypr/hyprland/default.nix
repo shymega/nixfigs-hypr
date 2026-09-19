@@ -62,10 +62,12 @@ in {
       splitWorkspace = ws: lua ''smw.workspace("${toString ws}")'';
       splitMoveToWorkspace = ws: lua ''smw.move_to_workspace("${toString ws}")'';
 
-      # hy3 (i3/sway-like tabbed/tiling layout) is always loaded as a Hyprland
-      # plugin so it's available for the whole session; which layout is
-      # *active* (`general:layout`) is then flipped at runtime via `hyprctl`,
-      # so switching to/from hy3 never needs a NixOS/home-manager rebuild.
+      # hy3 (i3/sway-like tabbed/tiling layout) is loaded as a Hyprland plugin
+      # for the whole session whenever `enableHy3` is true, so which layout is
+      # *active* (`general:layout`) can be flipped at runtime via `hyprctl`
+      # without a NixOS/home-manager rebuild. `enableHy3` itself is a
+      # build-time switch: disabling it drops the plugin (and its binds)
+      # entirely, so it does require a rebuild to take effect.
       hy3Package = inputs.hy3.packages.${pkgs.stdenv.hostPlatform.system}.hy3;
 
       # `hl.plugin.hy3` is only populated once the hy3 plugin finishes loading
@@ -126,9 +128,13 @@ in {
       # from hy3.
       layout = "master";
 
-      # The layout Hyprland actually starts in. hy3 is the default for now;
-      # `SUPER + SHIFT + T` toggles back to `layout` above at runtime.
-      defaultLayout = "hy3";
+      # The layout Hyprland actually starts in. When hy3 is enabled,
+      # `SUPER + SHIFT + T` toggles back to `layout` above at runtime; when
+      # disabled at build-time, this falls back to the base `layout` outright.
+      defaultLayout =
+        if cfg.enableHy3
+        then "hy3"
+        else layout;
 
       layoutBinds =
         if layout == "master"
@@ -198,7 +204,7 @@ in {
       systemd.enable = true;
       xwayland.enable = true;
       configType = "lua";
-      plugins = [hy3Package];
+      plugins = lib.optionals cfg.enableHy3 [hy3Package];
       extraConfig = lib.optionalString useSplitMonitorWorkspaces ''
         smw.setup({
           workspace_count = 10,
@@ -340,7 +346,7 @@ in {
           ]
           ++ layoutBinds
           ++ workspaceBinds
-          ++ hy3Binds;
+          ++ lib.optionals cfg.enableHy3 hy3Binds;
 
         mod = {
           _var = "SUPER";
