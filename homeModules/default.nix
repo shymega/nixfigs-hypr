@@ -35,6 +35,7 @@
     waybar.enable = lib.mkEnableOption "Waybar";
     swaync.enable = lib.mkEnableOption "SwayNotificationCenter";
     wpaperd.enable = lib.mkEnableOption "wpaperd";
+    kanshi.enable = lib.mkEnableOption "kanshi (automatic output profile switching)";
 
     # Windows 2000 (Luna) desktop theme, provided by the hypr-dotw2k flake
     # input. Overrides Hyprland decoration, waybar, swaync, GTK/Qt/icons/
