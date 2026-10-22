@@ -14,6 +14,10 @@
   isFreyr = hostIs "FREYR-LINUX";
   isHeimdall = hostIs "HEIMDALL-LINUX";
   isWork = hostIs "ct-lt-2506-nixos";
+
+  mkDpms = x:
+    assert lib.assertMsg (x == "on" || x == "off")
+    "mkDpms: `x` must be \"on\" or \"off\", got \"${x}\""; "hl.dsp.dpms({ action = \"${x}\" })";
 in {
   imports = with inputs; [
     hyprland.homeManagerModules.default
@@ -62,41 +66,6 @@ in {
       splitWorkspace = ws: lua ''smw.workspace("${toString ws}")'';
       splitMoveToWorkspace = ws: lua ''smw.move_to_workspace("${toString ws}")'';
 
-      # hy3 (i3/sway-like tabbed/tiling layout) is loaded as a Hyprland plugin
-      # for the whole session whenever `enableHy3` is true, so which layout is
-      # *active* (`general:layout`) can be flipped at runtime via `hyprctl`
-      # without a NixOS/home-manager rebuild. `enableHy3` itself is a
-      # build-time switch: disabling it drops the plugin (and its binds)
-      # entirely, so it does require a rebuild to take effect.
-      hy3Package = inputs.hy3.packages.${pkgs.stdenv.hostPlatform.system}.hy3;
-
-      # `hl.plugin.hy3` is only populated once the hy3 plugin finishes loading
-      # (asynchronously, after the config script's first pass), so these must
-      # be deferred closures rather than plain expressions: `hl.bind` evaluates
-      # its dispatcher argument eagerly while building the bind table, and
-      # indexing `hl.plugin.hy3` at that point (before the plugin has
-      # registered) is what throws "attempting to index a nil value (field
-      # 'hy3')".
-      hy3 = {
-        makeTabGroup = lua ''function() hl.plugin.hy3.make_group("tab", { toggle = true }) end'';
-        toggleTabbed = lua ''function() hl.plugin.hy3.change_group("toggletab") end'';
-        focusTab = dir: lua ''function() hl.plugin.hy3.focus_tab({ direction = "${dir}", wrap = true }) end'';
-      };
-
-      # Toggles `general:layout` between hy3 and the statically-configured
-      # base `layout` (master/dwindle) via `hyprctl keyword`, so the active
-      # layout can be switched at runtime without touching the Nix config.
-      hy3ToggleScript = lib.getExe (pkgs.writeShellScriptBin "hypr-toggle-hy3" ''
-        #!/usr/bin/env bash
-        set -euo pipefail
-        current="$(hyprctl getoption general:layout -j | ${lib.getExe pkgs.jq} -r '.str')"
-        if [ "$current" = "hy3" ]; then
-          hyprctl keyword general:layout "${layout}"
-        else
-          hyprctl keyword general:layout hy3
-        fi
-      '');
-
       bindOpts = keys: dispatcher: opts: {
         _args = [
           keys
@@ -105,36 +74,8 @@ in {
         ];
       };
 
-      # Renders every registered bind's `description` (see `bindOpts` calls
-      # below) as a searchable rofi cheatsheet, sourced live from
-      # `hyprctl binds -j` so it never drifts from what's actually bound.
-      hyprBindsHelpScript = lib.getExe (pkgs.writeShellScriptBin "hypr-binds-help" ''
-        #!/usr/bin/env bash
-        set -euo pipefail
-        hyprctl binds -j |
-          ${lib.getExe pkgs.jq} -r 'def getbit($position; $n):
-            fmod($n/($position|exp2)|floor;2) | fabs;
-
-          def mod($position; $name):
-              if getbit($position; .modmask) == 1 then $name + " + " else "" end;
-
-          .[] | .description + "|" + mod(6; "SUPER") + mod(2; "Ctrl") + mod(3; "Alt") + mod(0; "Shift") + .key
-          ' | ${lib.getExe' pkgs.util-linux "column"} -t -s "|" |
-          rofi -dmenu -i -sync -p "Bind" -format e -case-smart -l 40 -theme-str "listview {columns: 4;}"
-      '');
-
-      # Drives the non-hy3 layout-specific binds below, and is the layout the
-      # runtime toggle (`hy3ToggleScript`) falls back to when switching away
-      # from hy3.
+      # Drives the layout-specific binds below.
       layout = "master";
-
-      # The layout Hyprland actually starts in. When hy3 is enabled,
-      # `SUPER + SHIFT + T` toggles back to `layout` above at runtime; when
-      # disabled at build-time, this falls back to the base `layout` outright.
-      defaultLayout =
-        if cfg.enableHy3
-        then "hy3"
-        else layout;
 
       layoutBinds =
         if layout == "master"
@@ -149,34 +90,6 @@ in {
           (bindOpts "SUPER + J" (dsp.layout "togglesplit") {description = "dwindle: toggle the split orientation";})
           (bindOpts "SUPER + SHIFT + P" dsp.pseudo {description = "dwindle: toggle pseudotiling for the focused window";})
         ];
-
-      # hy3-exclusive dispatchers (tab groups). These are always bound: they
-      # only do something meaningful once `general:layout` is switched to hy3
-      # (see `hy3ToggleScript`), and are harmless no-ops under master/dwindle.
-      #
-      # Each bind below carries a native `description`, so the full list with
-      # explanations is queryable at runtime via `hyprctl binds`.
-      #
-      # Arrow-key focus/swap/move binds above are unchanged: Hyprland's core
-      # movefocus/movewindow dispatchers work against any active layout,
-      # including hy3, so they don't need hy3-specific replacements.
-      hy3Binds = [
-        (bindOpts "SUPER + SHIFT + T" (dsp.exec hy3ToggleScript) {
-          description = "hy3: toggle the active layout between hy3 and master at runtime (no rebuild)";
-        })
-        (bindOpts "SUPER + T" hy3.makeTabGroup {
-          description = "hy3: turn the focused node into a tab group, or dissolve it back out";
-        })
-        (bindOpts "SUPER + SHIFT + G" hy3.toggleTabbed {
-          description = "hy3: toggle tabbed layout on the focused node's group";
-        })
-        (bindOpts "SUPER + bracketleft" (hy3.focusTab "l") {
-          description = "hy3: focus the previous tab in the group";
-        })
-        (bindOpts "SUPER + bracketright" (hy3.focusTab "r") {
-          description = "hy3: focus the next tab in the group";
-        })
-      ];
 
       toWorkspaceKey = n:
         if n == 10
@@ -204,7 +117,6 @@ in {
       systemd.enable = true;
       xwayland.enable = true;
       configType = "lua";
-      plugins = lib.optionals cfg.enableHy3 [hy3Package];
       extraConfig = lib.optionalString useSplitMonitorWorkspaces ''
         smw.setup({
           workspace_count = 10,
@@ -249,7 +161,6 @@ in {
             (bindOpts "SUPER + RETURN" (dsp.exec "${lib.getExe pkgs.alacritty}") {description = "Open a terminal (Alacritty)";})
             (bindOpts "SUPER + P" (dsp.exec "${lib.getExe pkgs.wm-menu}") {description = "Open the application launcher";})
             (bindOpts "SUPER + L" (dsp.exec "${lock_cmd}") {description = "Lock the session";})
-            (bindOpts "SUPER + H" (dsp.exec hyprBindsHelpScript) {description = "Show all keybindings (rofi cheatsheet)";})
 
             # Window management
             (bindOpts "SUPER + Q" dsp.close {description = "Close the focused window";})
@@ -335,18 +246,17 @@ in {
               description = "Resize the focused window with the mouse";
             })
 
-            (bindOpts "switch:on:Lid Switch" (lua ''hl.dsp.dpms({ action = "off" })'') {
+            (bindOpts "switch:on:Lid Switch" (lua (mkDpms "off")) {
               locked = true;
               description = "Turn the screen off when the laptop lid closes";
             })
-            (bindOpts "switch:off:Lid Switch" (lua ''hl.dsp.dpms({ action = "on" })'') {
+            (bindOpts "switch:off:Lid Switch" (lua (mkDpms "on")) {
               locked = true;
               description = "Turn the screen on when the laptop lid opens";
             })
           ]
           ++ layoutBinds
-          ++ workspaceBinds
-          ++ lib.optionals cfg.enableHy3 hy3Binds;
+          ++ workspaceBinds;
 
         mod = {
           _var = "SUPER";
@@ -369,7 +279,7 @@ in {
             gaps_in = 2;
             gaps_out = 2;
             border_size = 2;
-            layout = defaultLayout;
+            inherit layout;
           };
           decoration = {
             rounding = 7;
@@ -409,7 +319,9 @@ in {
             key_press_enables_dpms = true;
             lockdead_screen_delay = 5000;
             mouse_move_enables_dpms = false;
+            vrr = 0;
           };
+          render.direct_scanout = false;
           cursor = {
             no_hardware_cursors = true;
           };
@@ -506,6 +418,13 @@ in {
         };
       };
     };
+
+    home.packages = [
+      (pkgs.writeShellScriptBin "recover-hyprland" ''
+        set -euo pipefail
+        exec ${lib.getExe config.programs.hyprlock.package}
+      '')
+    ];
 
     programs.hyprshot.enable = true;
     services.hyprpolkitagent.enable = true;
