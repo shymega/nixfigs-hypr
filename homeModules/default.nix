@@ -7,12 +7,6 @@
     hypr = {
       hyprland.enable = lib.mkEnableOption "the Hyprland window manager";
 
-      # Build-time toggle for the hy3 plugin: disabling it drops the plugin
-      # fetch/build and its binds entirely, so (unlike the runtime
-      # SUPER+SHIFT+T layout toggle) it does require a rebuild to take
-      # effect.
-      hyprland.enableHy3 = lib.mkEnableOption "the hy3 (i3/sway-like tabbed/tiling) Hyprland plugin";
-
       hypridle.enable = lib.mkOption {
         type = lib.types.bool;
         default = config.nixfigs.hypr.hyprland.enable;

@@ -2,62 +2,36 @@
   pkgs,
   config,
   lib,
-  inputs,
   ...
-} @ args: let
+}: let
   cfg = config.nixfigs.hypr.hypridle;
 
-  hasosConfig = builtins.hasAttr "osConfig" args;
-
-  lockScripts = import ../session-lock.nix {
-    inherit pkgs;
-    hyprlockPackage = inputs.hyprlock.packages.${pkgs.stdenv.hostPlatform.system}.hyprlock;
-  };
+  lockScripts = import ../session-lock.nix {inherit pkgs lib;};
   lockPrep = lib.getExe lockScripts.lockPrep;
   unlockResume = lib.getExe lockScripts.unlockResume;
   wasScheduledWake = lib.getExe lockScripts.wasScheduledWake;
-  hyprlockLaunch = lib.getExe lockScripts.hyprlockLaunch;
+  lockAndWait = lib.getExe lockScripts.lockAndWait;
+  lockCmd = lib.getExe lockScripts.hyprlockLaunch;
+
+  mkDpms = x:
+    assert lib.assertMsg (x == "on" || x == "off")
+    "mkDpms: `x` must be \"on\" or \"off\", got \"${x}\""; "hl.dsp.dpms({ action = \"${x}\" })";
 in {
   config = lib.mkIf cfg.enable {
     services.hypridle = {
       enable = true;
-      settings = let
-        hyprlandConfigType = config.wayland.windowManager.hyprland.configType;
-        hyprlandVersion =
-          if hasosConfig
-          then args.osConfig.programs.hyprland.package.version or null
-          else null;
-        # `configType` ("hyprlang" vs "lua") is slated for removal in
-        # Hyprland v0.57.0, once hyprlang config support is dropped entirely
-        # and `hyprctl dispatch` always evaluates its argument as Lua. Until
-        # then, the two config engines need different DPMS dispatch syntax:
-        # the classic `dpms <on|off>` string for hyprlang, or the
-        # `hl.dsp.dpms({ action = ... })` helper for Lua — even when invoked
-        # from a plain shell (e.g. these hypridle callbacks) rather than from
-        # inside Hyprland's own config. See
-        # https://github.com/hyprwm/Hyprland/discussions/14255.
-        mkDpms = x:
-          assert lib.assertMsg (x == "on" || x == "off")
-          "mkDpms: `x` must be \"on\" or \"off\", got \"${x}\"";
-            lib.warnIf (hyprlandVersion != null && lib.versionAtLeast hyprlandVersion "0.57.0")
-            "mkDpms: Hyprland ${hyprlandVersion} has removed `configType`; drop the hyprlang branch and the configType/hyprlandVersion plumbing from mkDpms"
-            (
-              if hyprlandConfigType == "hyprlang"
-              then "dpms ${x}"
-              else "hl.dsp.dpms({ action = \"${x}\" })"
-            );
-      in {
+      settings = {
         general = {
           # Let media players (Firefox, mpv, Steam) hold off the idle timers.
           ignore_dbus_inhibit = false;
           ignore_systemd_inhibit = false;
-          lock_cmd = hyprlockLaunch;
+          lock_cmd = lockCmd;
           # `|| true` after swaync-client: swaync isn't guaranteed to be up
           # (or installed) on every session, and a failed DND toggle shouldn't
           # abort the rest of the lock/unlock chain.
           on_lock_cmd = "${lockPrep} && (swaync-client -dn || true) && hyprctl dispatch '${mkDpms "off"}'";
           on_unlock_cmd = "${unlockResume} && (swaync-client -df || true) && hyprctl dispatch '${mkDpms "on"}'";
-          before_sleep_cmd = "loginctl lock-session";
+          before_sleep_cmd = lockAndWait;
           # hypridle's idle listener timers aren't suspend-aware and don't
           # reset across a sleep cycle (see hyprwm/hypridle #73, #178), so a
           # listener that already fired pre-suspend (e.g. the 90s lock-screen
@@ -69,7 +43,17 @@ in {
           # unattended RTC timer (see `wasScheduledWake`) -- nobody is there to
           # look at it, so turning it on just leaves it lit until the next
           # idle cycle catches up.
-          after_sleep_cmd = "${wasScheduledWake} || hyprctl dispatch '${mkDpms "on"}'; (systemctl --user restart hypridle.service &disown)";
+          # `lockCmd` here is a self-heal, not a duplicate of `before_sleep_cmd`:
+          # hyprlock aborts outright if a monitor gets torn down and recreated
+          # while it's live-polling it (upstream hyprwm/hyprlock #991), which
+          # outputs reliably do across a suspend/resume cycle (see "removed
+          # iface" in hypridle's wayland log right at resume). Since
+          # `before_sleep_cmd` always locks before every suspend, the session
+          # is guaranteed locked by the time this runs, so a no-op `pidof`
+          # check is enough to tell "hyprlock survived" from "it died
+          # mid-suspend and needs relaunching" without leaving the bare
+          # "oopsie daisy" lock screen up until the next idle cycle relocks.
+          after_sleep_cmd = "${wasScheduledWake} || hyprctl dispatch '${mkDpms "on"}'; ${lockCmd}; (systemctl --user restart hypridle.service &disown)";
         };
         listener = [
           {

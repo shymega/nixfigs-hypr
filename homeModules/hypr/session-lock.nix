@@ -1,9 +1,12 @@
 {
   pkgs,
-  hyprlockPackage,
+  lib ? pkgs.lib,
 }: let
   systemctl = "${pkgs.systemd}/bin/systemctl";
+  systemdRun = "${pkgs.systemd}/bin/systemd-run";
+  loginctl = "${pkgs.systemd}/bin/loginctl";
   playerctl = "${pkgs.playerctl}/bin/playerctl";
+  pidof = "${pkgs.procps}/bin/pidof";
   wpctl = "${pkgs.wireplumber}/bin/wpctl";
 
   # Enumerate every output (sink) node at runtime: device topology varies
@@ -68,25 +71,50 @@ in {
     exit 1
   '';
 
-  # Single choke point for starting hyprlock. hypridle's `lock_cmd`, the
-  # shutdown guard's relaunch, and the watchdog's relaunch were all
-  # independently doing `pidof hyprlock || hyprlock`, which races: two
-  # triggers firing close together (e.g. a lock timeout landing right as
-  # the watchdog polls) each see no hyprlock yet and launch their own,
-  # and the two processes fight over the single-client ext-session-lock-v1
-  # grab -- the loser logs "Couldn't bind to ext-session-lock-v1" and exits
-  # immediately, and whatever triggers next just launches another loser
-  # (observed hot-looping every ~3s, 146 failed binds in 8 minutes, after
-  # 969a231 fixed the SIGABRT itself but not this race). Routing every
-  # launch through one flock -- held for the launched hyprlock's entire
-  # lifetime, since it's the last thing this script execs -- makes
-  # concurrent triggers a no-op instead of a race.
+  # `before_sleep_cmd` runs synchronously while hypridle holds the sleep
+  # delay-inhibitor, so actual suspend can't proceed until this returns --
+  # but it previously just fired `loginctl lock-session` and returned
+  # immediately, with both the lock request and hyprlock's own startup
+  # happening asynchronously after that. That let suspend proceed before
+  # hyprlock had even started, so on resume it raced ext-session-lock-v1's
+  # own lock-frame timeout (misc:lockdead_screen_delay) instead of having a
+  # lock surface ready, flashing Hyprland's "lockdead" screen
+  # (hyprwm/hyprlock#991). Waiting here (bounded, so a hyprlock that never
+  # starts can't block suspend forever) keeps the inhibitor held long enough
+  # for it to actually be running first.
+  lockAndWait = pkgs.writeShellScriptBin "session-lock-and-wait" ''
+    set -euo pipefail
+
+    ${loginctl} lock-session
+
+    for _ in $(seq 1 30); do
+      ${pidof} hyprlock >/dev/null 2>&1 && exit 0
+      sleep 0.1
+    done
+  '';
+
+  # hyprlock is launched as a plain child, so without this it inherits
+  # whatever cgroup its launcher is running in -- hypridle.service, for
+  # both `lock_cmd` (the dbus Lock listener) and the `after_sleep_cmd`
+  # self-heal below. `after_sleep_cmd` also runs `systemctl --user restart
+  # hypridle.service` on every resume (to give hypridle's own idle timers a
+  # clean slate, hyprwm/hypridle#73/#178), and that service's default
+  # KillMode=control-group sends its stop signal to every process sharing
+  # its cgroup, not just its own main PID. A hyprlock that's still a child
+  # of that cgroup is collateral damage on some fraction of those restarts
+  # -- observed on FREYR-LINUX 2026-10-22: a live, already-locked hyprlock
+  # vanished with no coredump and no crash log (SIGTERM, like SIGKILL,
+  # produces neither), leaving the session ext-session-lock-v1 locked with
+  # no client -- Hyprland's "lockscreen app died" screen -- until an
+  # unrelated lock event happened to fire and relaunch it via
+  # misc:allow_session_lock_restore. Running it in its own transient scope
+  # takes it out of hypridle.service's cgroup entirely, so hypridle's own
+  # restarts can never touch it.
   hyprlockLaunch = pkgs.writeShellScriptBin "hyprlock-launch" ''
     set -euo pipefail
 
-    ${pkgs.procps}/bin/pidof hyprlock >/dev/null 2>&1 && exit 0
+    ${pidof} hyprlock >/dev/null 2>&1 && exit 0
 
-    exec ${pkgs.util-linux}/bin/flock -n "''${XDG_RUNTIME_DIR}/hyprlock-launch.lock" \
-      ${pkgs.bash}/bin/bash -c '${pkgs.procps}/bin/pidof hyprlock >/dev/null 2>&1 || exec ${hyprlockPackage}/bin/hyprlock'
+    exec ${systemdRun} --user --scope --collect -- ${lib.getExe pkgs.hyprlock}
   '';
 }
