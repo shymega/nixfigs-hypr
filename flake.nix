@@ -3,7 +3,8 @@
 
   inputs = {
     # Core repos
-    nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/*";
+    nixfigs-pkgs.url = "github:shymega/nixfigs-pkgs";
+    nixpkgs.follows = "nixfigs-pkgs/nixpkgs";
 
     # Home Environment deps
     home-manager = {
