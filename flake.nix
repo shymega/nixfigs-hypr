@@ -28,7 +28,7 @@
       inputs.hyprland.follows = "hyprland";
     };
     snappy-switcher = {
-      url = "github:OpalAayan/snappy-switcher?rev=0957cd612fadf80fa95034515cb6fa2c163e497e";
+      url = "github:OpalAayan/snappy-switcher?rev=b04077e04a0ed628257fdffbaac54bb0b0d2cd5f";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nixfigs-wallpapers = {
