@@ -4237,17 +4237,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1782600134,
-        "narHash": "sha256-50RJgeuRNdWlOBczAI3x2ULlfiXH0f34gBn4P7RKDb0=",
+        "lastModified": 1796948244,
+        "narHash": "sha256-ntuitubNW0KfWqdB8x3ysJVCyJMcmizkOAYHpd983yo=",
         "owner": "OpalAayan",
         "repo": "snappy-switcher",
-        "rev": "0957cd612fadf80fa95034515cb6fa2c163e497e",
+        "rev": "b04077e04a0ed628257fdffbaac54bb0b0d2cd5f",
         "type": "github"
       },
       "original": {
         "owner": "OpalAayan",
         "repo": "snappy-switcher",
-        "rev": "0957cd612fadf80fa95034515cb6fa2c163e497e",
+        "rev": "b04077e04a0ed628257fdffbaac54bb0b0d2cd5f",
         "type": "github"
       }
     },
