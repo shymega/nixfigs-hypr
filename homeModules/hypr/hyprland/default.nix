@@ -10,7 +10,6 @@
   hasosConfig = builtins.hasAttr "osConfig" args;
   hostIs = name: hasosConfig && args.osConfig.networking.hostName == name;
 
-  isMjolnir = hostIs "MJOLNIR-LINUX";
   isFreyr = hostIs "FREYR-LINUX";
   isHeimdall = hostIs "HEIMDALL-LINUX";
   isWork = hostIs "ct-lt-2506-nixos";
@@ -370,7 +369,7 @@ in {
               "HYPRCURSOR_SIZE,24"
               "_JAVA_AWT_WM_NONREPARENTING,1"
             ]
-            ++ lib.optionals (isMjolnir || isWork) [
+            ++ lib.optionals isWork [
               "GBM_BACKEND,nvidia-drm"
               "LIBVA_DRIVER_NAME,iHD"
               "NVD_BACKEND,direct"
